@@ -254,6 +254,17 @@ window.addEventListener('DOMContentLoaded', function(){
   .vm-outliers{ margin-top: 14px; padding: 10px 14px; border-left: 2px solid var(--gold-dim);
     font-size: 12.5px; color: var(--text-dim); line-height: 1.7; }
   .vm-outliers b{ color: var(--text); font-weight: 600; }
+  .div-book-label{ font-size: 12.5px; color: var(--text-dim); margin: 4px 0 8px; }
+  .div-book-past{ margin-top: 12px; border: 1px solid var(--hairline); }
+  .div-book-past > summary{ cursor: pointer; padding: 10px 14px; font-size: 13px; color: var(--text); }
+  .div-book-past > summary span{ color: var(--text-dim); margin-left: 8px; }
+  .div-book-past .table-wrap{ border: 0; }
+  tr.dgrp{ cursor: pointer; user-select: none; }
+  tr.dgrp td{ background: var(--bg-raised); }
+  tr.dgrp-y td{ font-weight: 600; color: var(--text); padding-top: 10px; padding-bottom: 10px; }
+  tr.dgrp-m td{ color: var(--text); padding-left: 22px; }
+  tr.dgrp .dsum{ color: var(--text-dim); font-weight: 400; margin-left: 10px; }
+  tr.dgrp .caret{ display: inline-block; width: 1em; color: var(--gold); }
 
   /* ---------- Filters ---------- */
   .filter-bar{
@@ -663,6 +674,7 @@ python server.py            # → http://127.0.0.1:8000</pre>
           <div id="divKpis" class="kpi-row" style="margin-bottom:16px;"></div>
           <div id="divEmpty" class="status-msg" style="display:none;" data-i18n="div.empty"></div>
           <div id="divTables">
+            <div id="divBookNow" class="div-book-label"></div>
             <div class="table-wrap" style="max-height:none;">
               <table class="hold-table">
                 <thead>
@@ -679,6 +691,7 @@ python server.py            # → http://127.0.0.1:8000</pre>
                 <tbody id="divBody"></tbody>
               </table>
             </div>
+            <div id="divBooksPast"></div>
             <h3 style="font-family:var(--serif);font-size:17px;font-weight:600;margin:26px 0 8px;"
                 data-i18n="div.historyTitle">Dividend history</h3>
             <div class="table-wrap">
@@ -1592,29 +1605,123 @@ function renderDividends(){
       <td class="num">${h.value_base == null ? '—' : money(h.value_base, IB)}</td>
       <td class="num" style="color:var(--text-dim)">${localCash(h.cash_awaiting, h.ccy)}</td>
       <td class="num" style="color:var(--text-dim)">${localCash(h.cash_remainder, h.ccy)}</td>
-    </tr>`).join('');
+    </tr>`).join('') || `<tr><td colspan="7" style="color:var(--text-dim)">${
+      t('div.bookEmpty', {y: DIV.current_period || ''})}</td></tr>`;
 
-  const dim = txt => `<span style="color:var(--text-dim)">${txt}</span>`;
-  $('divHistBody').innerHTML = DIV.events.map(e => {
-    // Three distinct states, and the difference matters: bought, waiting for a
-    // known pay date, or waiting on a pay date that will never be published.
-    const bought = e.settled_date
-      ? `<span style="color:var(--gold)">${e.shares_bought.toLocaleString()}</span>`
-      : e.absorbed_on
-        ? dim(t('div.absorbed', {d: e.absorbed_on}))
-        : dim(t(e.pay_date ? 'div.unpaid' : 'div.noPayDate'));
-    return `
-    <tr>
-      <td class="tk">${e.date}</td>
-      <td class="tk">${e.pay_date || dim('—')}</td>
-      <td>${LANG === 'zh' ? (e.name || e.ticker) : (e.name_en || e.name || e.ticker)}</td>
-      <td class="num">${money(e.per_share, e.ccy)} ${e.ccy}</td>
-      <td class="num">${e.shares_held.toLocaleString()}</td>
-      <td class="num">${money(e.gross, e.ccy)} ${e.ccy}</td>
-      <td class="num">${bought}</td>
-    </tr>`;
-  }).join('');
+  renderDividendBooks(IB, isym);
+  renderDividendHistory(IB, isym);
 }
+
+/* The current year's dividend book, labelled, plus every past year's book as
+   it stood when its rebalance absorbed it. Without the past ones, the January
+   rebalance would wipe a year of reinvestment off the page. */
+function renderDividendBooks(IB, isym){
+  const nowLbl = $('divBookNow');
+  if(nowLbl) nowLbl.textContent = DIV.current_period
+    ? t('div.bookCurrent', {y: DIV.current_period}) : '';
+  const box = $('divBooksPast');
+  if(!box) return;
+  box.innerHTML = (DIV.past_books || []).map(b => `
+    <details class="div-book-past">
+      <summary>${t('div.bookPast', {y: b.period, d: b.absorbed_on})}<span>${
+        t('div.bookPastSub', {v: isym + money(b.equity_base || 0, IB), c: isym + money(b.cash_base || 0, IB)})}</span></summary>
+      <div class="table-wrap" style="max-height:none;">
+        <table class="hold-table">
+          <thead><tr>
+            <th>${t('th.ticker')}</th><th>${t('th.company')}</th>
+            <th class="num">${t('div.thShares')}</th>
+            <th class="num">${t('div.thValueAt')} (${IB})</th>
+            <th class="num">${t('div.thCashAt')}</th>
+          </tr></thead>
+          <tbody>${b.rows.map(r => `
+            <tr>
+              <td class="tk">${r.ticker}</td>
+              <td>${LANG === 'zh' ? r.name : (r.name_en || r.name)}</td>
+              <td class="num">${r.shares ? fmtShares(r.shares) : '—'}</td>
+              <td class="num">${r.value_base == null ? '—' : money(r.value_base, IB)}</td>
+              <td class="num" style="color:var(--text-dim)">${r.cash ? money(r.cash, r.ccy) + ' ' + r.ccy : '—'}</td>
+            </tr>`).join('')}</tbody>
+        </table>
+      </div>
+    </details>`).join('');
+}
+
+// Which year/month groups of the history are open. Remembered per viewer;
+// with nothing stored, the newest year and its newest month are open.
+let DIV_OPEN = null;
+function divOpenState(groups){
+  if(DIV_OPEN) return DIV_OPEN;
+  try{
+    const saved = JSON.parse(localStorage.getItem('hh.divHistOpen') || 'null');
+    if(Array.isArray(saved)) return (DIV_OPEN = new Set(saved));
+  }catch(e){}
+  DIV_OPEN = new Set();
+  if(groups[0]){
+    DIV_OPEN.add(groups[0].year);
+    if(groups[0].months[0]) DIV_OPEN.add(groups[0].months[0].ym);
+  }
+  return DIV_OPEN;
+}
+
+function monthLabel(ym){
+  try{
+    return new Intl.DateTimeFormat(LANG === 'zh' ? 'zh-CN' : 'en-GB',
+      {year: 'numeric', month: 'long', timeZone: 'UTC'}).format(new Date(ym + '-01T00:00:00Z'));
+  }catch(e){ return ym; }
+}
+
+function renderDividendHistory(IB, isym){
+  const groups = LIB.groupByMonth(DIV.events || []);
+  const open = divOpenState(groups);
+  const caret = on => `<span class="caret">${on ? '▾' : '▸'}</span>`;
+  const sum = g => t('div.grpSummary', {n: g.n, v: isym + money(g.total, IB)})
+    + (g.bought ? ' · ' + t('div.grpBought', {k: g.bought.toLocaleString()}) : '');
+  const out = [];
+  for(const Y of groups){
+    const yOpen = open.has(Y.year);
+    out.push(`<tr class="dgrp dgrp-y" data-grp="${Y.year}"><td colspan="7">${caret(yOpen)}${Y.year}<span class="dsum">${sum(Y)}</span></td></tr>`);
+    if(!yOpen) continue;
+    for(const M of Y.months){
+      const mOpen = open.has(M.ym);
+      out.push(`<tr class="dgrp dgrp-m" data-grp="${M.ym}"><td colspan="7">${caret(mOpen)}${monthLabel(M.ym)}<span class="dsum">${sum(M)}</span></td></tr>`);
+      if(mOpen) out.push(M.rows.map(divHistRow).join(''));
+    }
+  }
+  $('divHistBody').innerHTML = out.join('');
+}
+
+function divHistRow(e){
+  const dim = txt => `<span style="color:var(--text-dim)">${txt}</span>`;
+  // Three distinct states, and the difference matters: bought, waiting for a
+  // known pay date, or waiting on a pay date that will never be published.
+  const bought = e.settled_date
+    ? `<span style="color:var(--gold)">${e.shares_bought.toLocaleString()}</span>`
+    : e.absorbed_on
+      ? dim(t('div.absorbed', {d: e.absorbed_on}))
+      : dim(t(e.pay_date ? 'div.unpaid' : 'div.noPayDate'));
+  return `
+  <tr>
+    <td class="tk">${e.date}</td>
+    <td class="tk">${e.pay_date || dim('—')}</td>
+    <td>${LANG === 'zh' ? (e.name || e.ticker) : (e.name_en || e.name || e.ticker)}</td>
+    <td class="num">${money(e.per_share, e.ccy)} ${e.ccy}</td>
+    <td class="num">${e.shares_held.toLocaleString()}</td>
+    <td class="num">${money(e.gross, e.ccy)} ${e.ccy}</td>
+    <td class="num">${bought}</td>
+  </tr>`;
+}
+
+// One listener for every group row, present or future.
+document.addEventListener('click', ev => {
+  const row = ev.target.closest && ev.target.closest('#divHistBody tr.dgrp');
+  if(!row || !DIV) return;
+  const key = row.dataset.grp;
+  const open = divOpenState(LIB.groupByMonth(DIV.events || []));
+  open.has(key) ? open.delete(key) : open.add(key);
+  try{ localStorage.setItem('hh.divHistOpen', JSON.stringify([...open])); }catch(e){}
+  const IB = DIV.base_ccy || 'CHF';
+  renderDividendHistory(IB, CCY_SYMBOL[IB] || IB + ' ');
+});
 
 /* ---------------- staying current ---------------- */
 // This window can be open for weeks — that is the entire point of the tray —

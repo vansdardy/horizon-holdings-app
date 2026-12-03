@@ -932,6 +932,58 @@ def api_status():
     }
 
 
+def _past_dividend_books():
+    """
+    Each completed year's dividend book as it stood when its rebalance absorbed
+    it, newest first, rebuilt from the payment ledger — the running totals are
+    cleared by every rebalance, so without this a year of reinvestment would
+    disappear from the page the morning after.
+
+    A period runs from one rebalance (or the seed) to the next; it is labelled
+    with the year it began. Payments carried across the rebalance because their
+    pay date fell after it were not absorbed, so they are left out here and
+    appear in the new year's book instead.
+    """
+    reb = db.rebalance_dates()
+    dates = sorted(db.nav_dates())
+    out = []
+    for start, nxt in zip(reb, reb[1:]):
+        close = max((d for d in dates if d < nxt), default=None)
+        if close is None:
+            continue
+        shares, cash = index_engine.dividend_book_asof(close)
+        _, carried = index_engine.dividend_book_asof(nxt, rebalance_on=nxt)
+        prices, fx = db.prices_asof(close), db.fx_asof(close)
+        rows, eq_usd, cash_usd = [], 0.0, 0.0
+        for t in sorted(set(shares) | set(cash)):
+            meta = u.UNIVERSE.get(t)
+            if not meta:
+                continue
+            n = shares.get(t, 0)
+            left = cash.get(t, 0.0) - carried.get(t, 0.0)
+            if not n and abs(left) < 1e-9:
+                continue
+            q = prices.get(t)
+            try:
+                v_usd = index_engine.to_usd(q["close"] * n, meta["ccy"], fx) if (q and n) else 0.0
+                c_usd = index_engine.to_usd(left, meta["ccy"], fx) if left else 0.0
+            except ValueError:
+                v_usd = c_usd = 0.0
+            eq_usd += v_usd
+            cash_usd += c_usd
+            rows.append({"ticker": t, "name": meta["name"], "name_en": meta["name_en"],
+                         "ccy": meta["ccy"], "shares": n, "cash": left,
+                         "value_base": index_engine.to_base(v_usd, fx) if n else None})
+        if not rows:
+            continue
+        rows.sort(key=lambda r: -(r["value_base"] or 0))
+        out.append({"period": start[:4], "from": start, "closed": close,
+                    "absorbed_on": nxt, "rows": rows,
+                    "equity_base": index_engine.to_base(eq_usd, fx),
+                    "cash_base": index_engine.to_base(cash_usd, fx)})
+    return out[::-1]
+
+
 @app.get("/api/dividends")
 def api_dividends():
     """
@@ -1031,6 +1083,8 @@ def api_dividends():
         "base_ccy": u.BASE_CCY,
         "holdings": rows,
         "events": events,
+        "current_period": (db.last_rebalance_on_or_before("9999-12-31") or "")[:4] or None,
+        "past_books": _past_dividend_books(),
         "totals": {
             "equity_usd": equity_usd, "cash_usd": cash_usd,
             "equity_base": to_base(equity_usd), "cash_base": to_base(cash_usd),

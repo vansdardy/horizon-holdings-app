@@ -831,3 +831,33 @@ def test_the_days_before_a_rebalance_are_finalised_first(client, monkeypatch):
     assert _nps("2026-12-30")["nav_per_share"] != before, "finalised before the wall"
     assert db_module.get_meta("fx_revised_through") == "2026-12-31"
 
+
+# --------------------------------------------- a year's book outlives its rebalance
+def test_a_past_years_book_is_still_shown_after_the_rebalance(client):
+    import index_engine as ie
+    fx = {c: 1.0 for c in u.CURRENCIES if c != u.NUMERAIRE}
+    prices = {t: 10.0 for t in u.UNIVERSE}
+    for d in ("2026-06-01", "2026-06-02", "2026-06-19", "2026-12-28", "2026-12-31"):
+        _bars(d, list(u.UNIVERSE))
+    db_module.upsert_fx([{"ccy": c, "rate": 1.0, "date": "2026-06-01"} for c in fx])
+    ie.update("2026-06-01", prices, fx)
+    held = db_module.load_index_state()[0]["KO"]
+    ie.apply_dividends("2026-06-02", prices, fx,
+                       [{"ticker": "KO", "date": "2026-06-02", "per_share": 1.0}],
+                       {("KO", "2026-06-02"): "2026-06-19"})
+    ie.apply_dividends("2026-06-19", prices, fx, [], None)          # buys KO
+    ie.apply_dividends("2026-12-28", prices, fx,                    # carried: pays in January
+                       [{"ticker": "JNJ", "date": "2026-12-28", "per_share": 1.0}],
+                       {("JNJ", "2026-12-28"): "2027-01-15"})
+    ie.update("2026-12-31", prices, fx)
+    ie.update("2027-01-04", prices, fx)                             # rebalance
+
+    d = client.get("/api/dividends").json()
+    assert d["current_period"] == "2027"
+    [book] = d["past_books"]
+    assert (book["period"], book["absorbed_on"], book["closed"]) == ("2026", "2027-01-04", "2026-12-31")
+    rows = {r["ticker"]: r for r in book["rows"]}
+    assert rows["KO"]["shares"] == int(held // 10)
+    assert "JNJ" not in rows, "carried across the rebalance, so not part of what it absorbed"
+    assert book["equity_base"] > 0
+

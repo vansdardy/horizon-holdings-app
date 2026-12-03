@@ -37,7 +37,7 @@ Install/refresh deps:
 node --test tests/js/*.test.js
 ```
 
-About 190 tests (122 Python, 67 JS), roughly a minute in total. Note the JS invocation: `node --test tests/js` (a bare
+About 200 tests (129 Python, 70 JS), roughly a minute in total. Note the JS invocation: `node --test tests/js` (a bare
 directory) fails under Git Bash with a confusing `Cannot find module` — pass the glob.
 
 Backend tests substitute `db.DB_PATH` per test, which works only because `db.conn()` reads

@@ -169,6 +169,9 @@ record meant to last decades. Pay dates that *are* published are checked before 
 updates the ex-date and the pay date on different schedules, so a value that falls before its
 own ex-date, or a whole quarter after it, is describing a different payment and is discarded.
 
+The dividend history is grouped by year and month, and each finished year's book of income-bought
+shares stays on the page after the January rebalance absorbs it.
+
 **A dividend Yahoo publishes late is still booked.** Some payments appear in the feed days after
 their ex-date. Every daily fetch looks back about ten days, and any payment in that window not
 yet on record is booked on the shares held going into its ex-date — not on today's — with its cash

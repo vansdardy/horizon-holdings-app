@@ -9,6 +9,25 @@ They are unsigned — see the README for what Windows will show you.
 
 ---
 
+## v1.15.5
+
+**Changed**
+
+- **The dividend history is grouped by year and month.** It used to be one
+  list that grew forever. Payments are now grouped by ex-date into years and
+  months, each header showing its number of payments, income in the reporting
+  currency, and shares bought. The newest year and month are open, everything
+  older is folded, and what you open or close is remembered.
+- **Past years' reinvestment books are kept.** The table of shares bought with
+  income is the current year's book, and the January rebalance empties it into
+  the index — which would have wiped a year of reinvestment off the page. Each
+  completed year now stays below the current one as a folded section, showing
+  that year's book as it stood when its rebalance absorbed it, rebuilt from the
+  payment history. Payments carried across the rebalance because their pay date
+  fell after it appear in the new year's book instead.
+
+---
+
 ## v1.15.4
 
 **Fixed**

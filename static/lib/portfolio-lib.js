@@ -149,6 +149,30 @@
     return { lo, hi };
   }
 
+  /**
+   * Dividend events grouped newest first into years and months by ex-date,
+   * with totals at each level: [{year, n, total, bought, months: [{ym, n,
+   * total, bought, rows}]}]. `total` sums `gross_base` (income in the reporting
+   * currency); a row without one counts towards `n` but adds nothing, rather
+   * than turning the whole total into NaN.
+   */
+  function groupByMonth(events) {
+    const years = [];
+    const sorted = events.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    for (const e of sorted) {
+      const y = e.date.slice(0, 4), ym = e.date.slice(0, 7);
+      let Y = years[years.length - 1];
+      if (!Y || Y.year !== y) years.push(Y = { year: y, n: 0, total: 0, bought: 0, months: [] });
+      let M = Y.months[Y.months.length - 1];
+      if (!M || M.ym !== ym) Y.months.push(M = { ym, n: 0, total: 0, bought: 0, rows: [] });
+      const g = Number.isFinite(e.gross_base) ? e.gross_base : 0;
+      const b = e.settled_date ? (e.shares_bought || 0) : 0;
+      M.rows.push(e); M.n++; M.total += g; M.bought += b;
+      Y.n++; Y.total += g; Y.bought += b;
+    }
+    return years;
+  }
+
   return { CCY_SYMBOL, sym, noDecimals, inBase, moneyBase, fmtShares, peTypeLabel, sliceTF,
-           outlierFences };
+           outlierFences, groupByMonth };
 });

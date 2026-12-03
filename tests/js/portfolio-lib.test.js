@@ -179,3 +179,34 @@ test('non-finite values are ignored when computing fences', () => {
   assert.ok(Number.isFinite(f.lo) && Number.isFinite(f.hi));
 });
 
+
+// ---------------------------------------------------------------- dividend history
+const EV = [
+  {date: '2026-09-15', gross_base: 100, settled_date: '2026-10-01', shares_bought: 18},
+  {date: '2026-12-02', gross_base: 50, settled_date: null, shares_bought: 0},
+  {date: '2026-09-29', gross_base: 30, settled_date: null, shares_bought: 0},
+  {date: '2027-01-08', gross_base: 20, settled_date: '2027-01-20', shares_bought: 4},
+  {date: '2026-09-30', gross_base: null, settled_date: null, shares_bought: 0},
+];
+
+test('dividends group into years and months, newest first', () => {
+  const g = lib.groupByMonth(EV);
+  assert.deepEqual(g.map(y => y.year), ['2027', '2026']);
+  assert.deepEqual(g[1].months.map(m => m.ym), ['2026-12', '2026-09']);
+  assert.deepEqual(g[1].months[1].rows.map(r => r.date), ['2026-09-30', '2026-09-29', '2026-09-15']);
+});
+
+test('each level carries its payments, income and shares bought', () => {
+  const sep = lib.groupByMonth(EV)[1].months[1];
+  assert.equal(sep.n, 3);
+  assert.equal(sep.total, 130, 'a payment without a CHF figure adds nothing, not NaN');
+  assert.equal(sep.bought, 18);
+  const y2026 = lib.groupByMonth(EV)[1];
+  assert.equal(y2026.n, 4);
+  assert.equal(y2026.total, 180);
+});
+
+test('no events, no groups', () => {
+  assert.deepEqual(lib.groupByMonth([]), []);
+});
+
