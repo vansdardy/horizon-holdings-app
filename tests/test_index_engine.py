@@ -741,3 +741,108 @@ def test_a_change_in_the_base_rate_alone_is_restated(db, fx, prices, monkeypatch
     assert [c["date"] for c in changed] == ["2026-06-02"]
     assert after["nav_base"] != pytest.approx(before["nav_base"])
 
+
+# ------------------------------------------------------------------ regions
+def test_every_constituent_and_currency_has_a_region():
+    counts = {r: sum(1 for t in u.UNIVERSE if u.region(t) == r) for r in u.REGIONS}
+    assert counts == {"na": 31, "eu": 39, "asia": 8}
+    assert u.region("ARM") == "eu" and u.region("CRH") == "eu", "by where they are based"
+    for c in u.CURRENCIES:
+        u.region_of_ccy(c)
+
+
+def _region_days(db, fx, prices, days):
+    import index_engine as ie
+    for d in days:
+        _archive(db, d)
+        ie.update(d, prices, fx)
+
+
+def test_the_regions_add_up_to_the_nav(db, fx, prices):
+    import index_engine as ie
+    _region_days(db, fx, prices, ["2026-06-01", "2026-06-02"])
+    ie.apply_dividends("2026-06-03", prices, fx, _div("KO", "2026-06-03", 1.0),
+                       _pay("KO", "2026-06-03", None))
+    _region_days(db, fx, prices, ["2026-06-03"])
+    out = ie.region_series()
+    assert out["dates"] == ["2026-06-01", "2026-06-02", "2026-06-03"]
+    assert out["max_gap"] < 1e-9
+    for r in u.REGIONS:
+        assert out["regions"][r]["level"][0] == pytest.approx(50.0)
+
+
+def test_a_move_in_one_region_moves_only_that_line(db, fx, prices):
+    import index_engine as ie
+    _region_days(db, fx, prices, ["2026-06-01"])
+    up = {t: (20.0 if u.region(t) == "asia" else 10.0) for t in prices}
+    db.upsert_prices([{"ticker": t, "close": up[t], "date": "2026-06-02"} for t in up])
+    db.upsert_fx([{"ccy": c, "rate": 1.0, "date": "2026-06-02"} for c in fx])
+    ie.update("2026-06-02", up, fx)
+    lv = {r: ie.region_series()["regions"][r]["level"] for r in u.REGIONS}
+    assert lv["na"][1] == pytest.approx(50.0) and lv["eu"][1] == pytest.approx(50.0)
+    assert lv["asia"][1] == pytest.approx(100.0, rel=0.01), "Asia doubled, give or take its cash"
+
+
+def test_a_dividend_is_income_for_the_payers_region(db, fx, prices):
+    import index_engine as ie
+    _region_days(db, fx, prices, ["2026-06-01"])
+    ie.apply_dividends("2026-06-02", prices, fx, _div("ARM", "2026-06-02", 1.0),
+                       _pay("ARM", "2026-06-02", None))
+    _region_days(db, fx, prices, ["2026-06-02"])
+    lv = {r: ie.region_series()["regions"][r]["level"][1] for r in u.REGIONS}
+    assert lv["eu"] > 50.0, "ARM trades in New York but is a UK company"
+    assert lv["na"] == pytest.approx(50.0)
+
+
+def test_the_rebalance_does_not_step_any_regional_line(db, fx, prices):
+    """It moves money between regions; that is a change in weight, not a return."""
+    import index_engine as ie
+    _region_days(db, fx, prices, ["2026-06-01"])
+    tilted = {t: (12.0 if u.region(t) == "na" else 10.0) for t in prices}
+    db.upsert_prices([{"ticker": t, "close": tilted[t], "date": "2026-12-31"} for t in tilted])
+    db.upsert_fx([{"ccy": c, "rate": 1.0, "date": "2026-12-31"} for c in fx])
+    ie.update("2026-12-31", tilted, fx)
+    db.upsert_prices([{"ticker": t, "close": tilted[t], "date": "2027-01-04"} for t in tilted])
+    db.upsert_fx([{"ccy": c, "rate": 1.0, "date": "2027-01-04"} for c in fx])
+    assert ie.update("2027-01-04", tilted, fx)["rebalanced"] is True
+
+    out = ie.region_series()
+    i = out["dates"].index("2027-01-04")
+    for r in u.REGIONS:
+        lv = out["regions"][r]["level"]
+        assert lv[i] == pytest.approx(lv[i - 1]), f"{r} stepped at the rebalance"
+    na_w = [out["regions"]["na"]["value_base"][k] / sum(out["regions"][r]["value_base"][k]
+            for r in u.REGIONS) for k in (i - 1, i)]
+    assert na_w[1] < na_w[0], "but North America's weight came back down"
+    assert out["max_gap"] < 1e-9
+
+
+def test_a_split_does_not_move_a_regional_line(db, fx, prices):
+    import index_engine as ie
+    _region_days(db, fx, prices, ["2026-09-25", "2026-09-28"])
+    before = ie.region_series()["regions"]["asia"]["level"][-1]
+    db.apply_split("8035.T", 5.0, "2026-09-29")
+    assert ie.region_series()["regions"]["asia"]["level"][-1] == pytest.approx(before)
+    assert ie.region_series()["max_gap"] < 1e-9
+
+
+def test_regional_lines_move_with_the_reporting_currency_like_the_fund(db, fx, prices):
+    """The reporting currency halves against the dollar and no price moves.
+    North America, with nothing priced in francs, exactly doubles in francs; the
+    Swiss holdings do not, so the fund rises less, and the regions weighted by
+    value must reproduce the fund's move exactly."""
+    import index_engine as ie
+    _region_days(db, fx, prices, ["2026-06-01"])
+    db.upsert_prices([{"ticker": t, "close": 10.0, "date": "2026-06-02"} for t in prices])
+    weak = dict(fx, **{u.BASE_CCY: fx[u.BASE_CCY] / 2})
+    db.upsert_fx([{"ccy": c, "rate": weak[c], "date": "2026-06-02"} for c in weak])
+    ie.update("2026-06-02", prices, db.fx_asof("2026-06-02"))
+    fund = [h["nav_per_share"] for h in db.nav_history()]
+    out = ie.region_series()
+    R = out["regions"]
+    ratio = {r: R[r]["level"][1] / R[r]["level"][0] for r in u.REGIONS}
+    assert ratio["na"] == pytest.approx(2.0)
+    w0 = {r: R[r]["value_base"][0] for r in u.REGIONS}
+    weighted = sum(w0[r] * ratio[r] for r in u.REGIONS) / sum(w0.values())
+    assert weighted == pytest.approx(fund[1] / fund[0], rel=1e-9)
+

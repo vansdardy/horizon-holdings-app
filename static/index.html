@@ -432,6 +432,11 @@ window.addEventListener('DOMContentLoaded', function(){
     font-family:var(--mono); font-size:11.5px; padding:5px 11px; border-radius:2px; cursor:pointer;}
   .tf-btn:hover{ border-color:#5B6B80; color:#F5F1E6;}
   .tf-btn.active{ background:var(--gold); border-color:var(--gold); color:#0B0F14; font-weight:700;}
+  .rg-btn{ background:var(--bg-raised); border:1px solid #3A4657; color:#C3CCD9;
+    font-family:var(--mono); font-size:11.5px; padding:5px 11px; border-radius:2px; cursor:pointer;}
+  .rg-btn:hover{ border-color:#5B6B80; color:#F5F1E6;}
+  .rg-btn.active{ background:var(--gold); border-color:var(--gold); color:#0B0F14; font-weight:700;}
+  .rg-lbl{ font-family:var(--mono); font-size:11.5px; color:var(--text-dim); margin-right:4px;}
   .tf-date{ background:#1C2531; border:1px solid #3A4657; color:#F5F1E6;
     font-family:var(--mono); font-size:12px; padding:5px 8px; border-radius:2px;}
   .tf-date:focus{ outline:2px solid var(--gold);}
@@ -608,13 +613,22 @@ python server.py            # → http://127.0.0.1:8000</pre>
         <button class="run-btn ghost" id="simClear" style="padding:5px 12px;display:none;" data-i18n="sim.clear">Back to actual</button>
         <span class="tf-note" id="tfNote"></span>
       </div>
+      <div class="tf-bar" id="regionBar" style="display:none;">
+        <span class="rg-lbl" data-i18n="rg.label">Region</span>
+        <button class="rg-btn active" data-region="fund" data-i18n="rg.fund">Whole fund</button>
+        <button class="rg-btn" data-region="na" data-i18n="rg.na">North America</button>
+        <button class="rg-btn" data-region="eu" data-i18n="rg.eu">Europe</button>
+        <button class="rg-btn" data-region="asia" data-i18n="rg.asia">Asia</button>
+        <button class="rg-btn" data-region="all" data-i18n="rg.all">Compare all</button>
+      </div>
       <div class="chart-card" style="margin-top:4px;">
-        <h3><span data-i18n="nav.chartTitle">NAV per unit</span> <span id="navCcyLabel"></span></h3>
+        <h3><span data-i18n="nav.chartTitle">NAV per unit</span> <span id="navCcyLabel"></span><span id="navRegionTitle"></span></h3>
         <canvas id="navChart"></canvas>
         <!-- Named rather than merely counted: a point computed from a
              carried-over close is not wrong so much as not yet final, and it
              corrects itself on a later fetch. Hidden when nothing is pending. -->
         <div id="navPartial" class="status-msg" style="display:none;"></div>
+        <div id="navRegionNote" class="legend-note" style="display:none;"></div>
       </div>
 
       <!-- The ledger the chart above is computed from. Kept inside the NAV
@@ -1256,6 +1270,9 @@ let POSROWS = [], TOTALS = null, DIRTY = new Set(), PENDING = {}, FXRATES = {};
 let BASE = 'CHF';                 // reporting currency; server default wins on first load
 let CASHROWS = [], CASH_PENDING = {}, USE_CASH_GAP = false;
 let NAVFULL = [], NAVSTATS = null, TF = 'ALL', SIM = null, ARCHIVE_RANGE = null;
+// The NAV split by where companies are based; see /api/nav/regions.
+let REGIONS_DATA = null, REGION = 'fund';
+const REGION_COLOR = {fund: '#C9A24B', na: '#4FA89B', eu: '#7FA7D9', asia: '#D98C7F'};
 let LATEST_SESSION = null;   // newest session in the archive; see staleTag()
 let BASE_FROM_SERVER = false;
 const $ = id => document.getElementById(id);
@@ -1338,6 +1355,8 @@ async function loadNav(){
     const d = await api('/api/nav');
     if(!d.history.length){ $('navResults').style.display='none'; return; }
     NAVFULL = d.history; NAVSTATS = d.stats; ARCHIVE_RANGE = d.archive_range || null;
+    // Optional: a failure here must never cost the page its main NAV chart.
+    try{ REGIONS_DATA = await api('/api/nav/regions'); }catch(e){ REGIONS_DATA = null; }
     if(ARCHIVE_RANGE){
       const sd = $('simDate');
       sd.min = ARCHIVE_RANGE.first; sd.max = ARCHIVE_RANGE.last;
@@ -1351,7 +1370,26 @@ function renderNav(){
   try{
     $('navResults').style.display = 'block';
     const usingSim = !!SIM;
-    const full = usingSim ? SIM.history : NAVFULL;
+    const haveRegions = !usingSim && REGIONS_DATA && REGIONS_DATA.dates && REGIONS_DATA.dates.length;
+    $('regionBar').style.display = haveRegions ? '' : 'none';
+    const rg = haveRegions ? REGION : 'fund';
+    const rgNote = $('navRegionNote');
+    if(rgNote){
+      rgNote.style.display = rg === 'fund' ? 'none' : '';
+      if(rg !== 'fund'){
+        const m = r => REGIONS_DATA.regions[r].members;
+        rgNote.textContent = t('rg.note', {na: m('na'), eu: m('eu'), asia: m('asia')});
+      }
+    }
+    $('navRegionTitle').textContent = rg === 'fund' ? ''
+      : ' · ' + (rg === 'all' ? t('rg.titleAll') : t('rg.' + rg));
+    if(rg === 'all'){
+      const cfg = navCompareConfig();
+      if(navChart) navChart.destroy();
+      navChart = new Chart($('navChart'), cfg);
+      return;
+    }
+    const full = usingSim ? SIM.history : rg === 'fund' ? NAVFULL : regionHist(rg);
     const hist = sliceTF(full);
     const baseStats = usingSim ? SIM.stats : NAVSTATS;
     // Window stats are computed over the visible slice, so 1M really means the
@@ -1387,10 +1425,16 @@ function renderNav(){
     const isym = (CCY_SYMBOL[IB] || IB + ' ');
     const navTotal = st.nav_base != null ? st.nav_base : st.nav_usd;
     const winLbl = TF === 'ALL' ? t('nav.allRange') : TF;
+    const rname = rg === 'fund' ? null : t('rg.' + rg);
     const kpis = [
-      [t('nav.perShare'), isym + st.nav_per_share.toFixed(2), t('nav.startedAt', {v: isym + '50.00'})],
+      [rname ? t('rg.levelLbl', {r: rname}) : t('nav.perShare'), isym + st.nav_per_share.toFixed(2),
+       rname ? t('rg.startedWith', {d: full[0] ? full[0].date : ''})
+             : t('nav.startedAt', {v: isym + '50.00'})],
       [t('nav.windowReturn', {win: winLbl}), fmtPct(st.total_return, 2), `${st.inception} → ${st.as_of}`],
-      [t('nav.totalNav'), navTotal != null ? isym + (navTotal/1e9).toFixed(3) + 'B' : '—', t('nav.units')],
+      rname
+        ? [t('rg.value', {r: rname}), isym + (lastPt.nav_base/1e9).toFixed(3) + 'B',
+           t('rg.share', {p: fmtPct(regionShare(rg), 1), n: REGIONS_DATA.regions[rg].members})]
+        : [t('nav.totalNav'), navTotal != null ? isym + (navTotal/1e9).toFixed(3) + 'B' : '—', t('nav.units')],
       [t('nav.vol', {win: winLbl}), st.vol_ann != null ? fmtPct(st.vol_ann, 2) : '—', t('nav.volSub')],
       [t('nav.maxdd'), st.max_drawdown != null ? fmtPct(st.max_drawdown, 2) : '—', t('nav.maxddSub')],
       [t('nav.days'), st.points, usingSim ? t('nav.simulated') : t('nav.daysOf', {n: full.length})],
@@ -1417,14 +1461,14 @@ function renderNav(){
     //
     // Hovering never needs aiming: anywhere above a date snaps to that session
     // (index mode, no intersect), which a dashed crosshair marks.
-    const lineCol = usingSim ? '#4FA89B' : '#C9A24B';
+    const lineCol = usingSim ? '#4FA89B' : REGION_COLOR[rg];
     const dotR = hist.length <= 90 ? 3 : hist.length <= 250 ? 2 : 0;
     navChart = new Chart($('navChart'), {
       type:'line',
       data:{ labels: hist.map(h=>h.date), datasets:[{
         data: hist.map(h=>h.nav_per_share),
         borderColor: lineCol,
-        backgroundColor: usingSim ? 'rgba(79,168,155,0.10)' : 'rgba(201,162,75,0.10)',
+        backgroundColor: (usingSim ? '#4FA89B' : REGION_COLOR[rg]) + '1A',
         borderWidth:1.8, fill:true, tension:0.1,
         pointRadius: dotR, pointBorderWidth: 1.5,
         pointBackgroundColor: '#151C26', pointBorderColor: lineCol,
@@ -1451,6 +1495,71 @@ function renderNav(){
       plugins:[NAV_CROSSHAIR]
     });
   }catch(e){ $('navResults').style.display='none'; }
+}
+
+// One region as a NAV-like series: level in place of NAV per unit.
+function regionHist(r){
+  const R = REGIONS_DATA.regions[r];
+  return REGIONS_DATA.dates.map((d, i) => ({date: d, nav_per_share: R.level[i], nav_base: R.value_base[i]}));
+}
+
+// The region's share of the fund on the latest date.
+function regionShare(r){
+  const last = REGIONS_DATA.dates.length - 1;
+  const tot = ['na', 'eu', 'asia'].reduce((a, k) => a + REGIONS_DATA.regions[k].value_base[last], 0);
+  return tot ? REGIONS_DATA.regions[r].value_base[last] / tot : 0;
+}
+
+// Window return, annualised volatility and max drawdown of a level series.
+function seriesStats(levels){
+  const v = levels.filter(x => Number.isFinite(x));
+  if(v.length < 2) return {ret: 0, vol: null};
+  const rr = v.slice(1).map((x, i) => x / v[i] - 1);
+  let vol = null;
+  if(rr.length > 1){
+    const mu = rr.reduce((a, b) => a + b, 0) / rr.length;
+    vol = Math.sqrt(rr.reduce((a, b) => a + (b - mu) * (b - mu), 0) / (rr.length - 1)) * Math.sqrt(252);
+  }
+  return {ret: v[v.length - 1] / v[0] - 1, vol};
+}
+
+// The fund and its three regions on one chart: writes the KPI row and returns
+// the chart config. renderNav builds the chart, so the language switch, which
+// re-runs renderNav, relabels it too.
+function navCompareConfig(){
+  const IB = (NAVSTATS && NAVSTATS.base_ccy) || REGIONS_DATA.base_ccy || 'CHF';
+  const isym = (CCY_SYMBOL[IB] || IB + ' ');
+  const fund = sliceTF(NAVFULL);
+  const labels = fund.map(h => h.date);
+  const series = [{key: 'fund', name: t('rg.fund'), data: fund.map(h => h.nav_per_share)}];
+  for(const r of ['na', 'eu', 'asia']){
+    const at = {};
+    REGIONS_DATA.dates.forEach((d, i) => at[d] = REGIONS_DATA.regions[r].level[i]);
+    series.push({key: r, name: t('rg.' + r), data: labels.map(d => at[d] ?? null)});
+  }
+  const winLbl = TF === 'ALL' ? t('nav.allRange') : TF;
+  $('navKpis').innerHTML = series.map(s => {
+    const st = seriesStats(s.data);
+    const last = s.data.filter(x => Number.isFinite(x)).pop();
+    return `<div class="kpi"><div class="kpi-label" style="color:${REGION_COLOR[s.key]}">${s.name}</div>`
+      + `<div class="kpi-value">${fmtPct(st.ret, 2)}</div>`
+      + `<div class="kpi-sub">${t('rg.cmpSub', {win: winLbl, lvl: isym + (last ?? 0).toFixed(2),
+            vol: st.vol != null ? fmtPct(st.vol, 1) : '—'})}</div></div>`;
+  }).join('');
+  return {
+    type: 'line',
+    data: {labels, datasets: series.map(s => ({
+      label: s.name, data: s.data, borderColor: REGION_COLOR[s.key],
+      backgroundColor: REGION_COLOR[s.key], borderWidth: s.key === 'fund' ? 2.4 : 1.6,
+      fill: false, tension: 0.1, spanGaps: true, pointRadius: 0, pointHoverRadius: 5,
+      pointHitRadius: 10}))},
+    options: {responsive: true, interaction: {mode: 'index', intersect: false},
+      plugins: {legend: {display: true, labels: {boxWidth: 10, font: {size: 11}}},
+        tooltip: {callbacks: {label: c => ` ${c.dataset.label}: ${isym}${c.parsed.y.toFixed(4)}`}}},
+      scales: {x: {grid: {display: false}, ticks: {maxTicksLimit: 12, font: {size: 10}}},
+               y: {grid: {color: '#1B222C'}, ticks: {callback: v => isym + Number(v).toFixed(2)}}}},
+    plugins: [NAV_CROSSHAIR]
+  };
 }
 
 // A dashed vertical line at the session the tooltip is showing.
@@ -1790,6 +1899,14 @@ $('simRun').addEventListener('click', async () => {
 });
 
 $('simClear').addEventListener('click', () => { SIM = null; renderNav(); });
+
+document.querySelectorAll('.rg-btn').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.rg-btn').forEach(x => x.classList.toggle('active', x === b));
+    REGION = b.dataset.region;
+    if(NAVFULL.length) renderNav();
+  });
+});
 
 // ---- cash ----
 function renderCash(){

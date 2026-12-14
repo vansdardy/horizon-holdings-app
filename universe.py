@@ -214,3 +214,32 @@ def venues():
     for t in UNIVERSE:
         out.setdefault(venue(t), []).append(t)
     return out
+
+
+# ---------------------------------------------------------------- regions
+# By where a company is BASED, not where it trades: ARM is a UK company that
+# trades only on NASDAQ, CRH an Irish one whose main listing is the NYSE, and
+# both count as Europe. Every country must be listed; a constituent from a
+# country added later raises KeyError rather than landing in a region by default.
+REGIONS = ("na", "eu", "asia")
+_REGION_OF_COUNTRY = {
+    "United States": "na", "Canada": "na",
+    "United Kingdom": "eu", "France": "eu", "Germany": "eu", "Switzerland": "eu",
+    "Netherlands": "eu", "Italy": "eu", "Ireland": "eu", "Belgium": "eu",
+    "Denmark": "eu",
+    "Japan": "asia",
+}
+# Residual index cash has no company, only a currency. It is a few hundred
+# thousand of a ten-billion fund; assigning it by currency keeps the regions
+# adding up to the NAV exactly.
+_REGION_OF_CCY = {"USD": "na", "CAD": "na", "JPY": "asia",
+                  "EUR": "eu", "GBP": "eu", "CHF": "eu", "DKK": "eu"}
+
+
+def region(ticker):
+    return _REGION_OF_COUNTRY[UNIVERSE[ticker]["country_en"]]
+
+
+def region_of_ccy(ccy):
+    return _REGION_OF_CCY[ccy]
+

@@ -37,7 +37,7 @@ Install/refresh deps:
 node --test tests/js/*.test.js
 ```
 
-About 200 tests (129 Python, 70 JS), roughly a minute in total. Note the JS invocation: `node --test tests/js` (a bare
+About 210 tests (138 Python, 70 JS), roughly a minute in total. Note the JS invocation: `node --test tests/js` (a bare
 directory) fails under Git Bash with a confusing `Cannot find module` — pass the glob.
 
 Backend tests substitute `db.DB_PATH` per test, which works only because `db.conn()` reads
@@ -270,6 +270,12 @@ in-place. Preserve them:
   it (`_revise_fx` in `run_daily_update`), because no re-mark can cross a rebalance. Measured
   drift: up to ~0.5% in CHF on weekdays, Fridays exact. `restate_series` compares **both**
   `nav_usd` and `nav_base` — a base-currency rate change alone barely moves the former.
+- **Every seed and rebalance records its allocation in `index_periods`/`index_period_cash`**
+  (`db.record_index_period`), with the split seq in force; `index_holdings` only describes now.
+  `index_engine.region_series` values each region (by company *domicile*, `universe.region`) from
+  those periods, chain-linked in the **reporting currency** and measured on the holdings going
+  *into* a rebalance, so reallocation never steps a line. Its `max_gap` against published NAV is
+  ~0 except on the Aug 13 – Sep 10 points left as first published.
 - **Fundamentals fetched within `SPLIT_SETTLE_DAYS` (21) after a split are refetched once the
   window passes** (`server._fundamentals_fetched_mid_split`). Yahoo adjusts price and per-share
   EPS/dividend at different times: the 2026-10-01 fetch recorded 8766.T at a P/E of 1.9. A split

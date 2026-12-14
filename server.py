@@ -1341,6 +1341,12 @@ def api_nav():
     }
 
 
+@app.get("/api/nav/regions")
+def api_nav_regions():
+    """The NAV split into North America, Europe and Asia; see index_engine.region_series."""
+    return index_engine.region_series()
+
+
 @app.get("/api/prices")
 def api_prices():
     return {"latest": db.latest_prices_with_change(), "fx": db.latest_fx()}

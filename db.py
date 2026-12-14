@@ -42,6 +42,25 @@ CREATE TABLE IF NOT EXISTS index_cash (
     amount REAL NOT NULL
 );
 
+-- The holdings and cash of each allocation period, from the seed or a
+-- rebalance until the next one. index_holdings only ever describes now; this
+-- is what lets a past period be valued after a rebalance has replaced it (the
+-- regional NAV lines). Share counts are in the basis of `basis_seq`, the last
+-- split applied when they were recorded; later splits are applied on reading.
+CREATE TABLE IF NOT EXISTS index_periods (
+    start     TEXT NOT NULL,
+    ticker    TEXT NOT NULL,
+    shares    REAL NOT NULL,
+    basis_seq INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (start, ticker)
+);
+CREATE TABLE IF NOT EXISTS index_period_cash (
+    start  TEXT NOT NULL,
+    ccy    TEXT NOT NULL,
+    amount REAL NOT NULL,
+    PRIMARY KEY (start, ccy)
+);
+
 -- one NAV observation per day
 CREATE TABLE IF NOT EXISTS nav_history (
     date          TEXT PRIMARY KEY,
@@ -253,6 +272,7 @@ def init():
             _set_meta(c, "dividends_since", first or _dt.date.today().isoformat())
     _migrate_renamed_tickers()
     _migrate_pence_quotes()
+    _backfill_index_periods()
 
 
 PENCE_MIGRATION_KEY = "gbx_normalised"
@@ -337,6 +357,7 @@ def _migrate_renamed_tickers():
         for old, new in TICKER_RENAMES.items():
             hit = False
             for table, col in (("prices", "ticker"), ("index_holdings", "ticker"),
+                               ("index_periods", "ticker"),
                                ("user_positions", "ticker"), ("user_position_log", "ticker")):
                 n = c.execute(f"SELECT COUNT(*) n FROM {table} WHERE {col}=?", (old,)).fetchone()["n"]
                 if not n:
@@ -735,6 +756,75 @@ def earliest_dividend_date():
 
 
 # ---------- what the archive says about individual sessions ----------
+def record_index_period(start, holdings, cash):
+    """Remember the allocation made on `start` (seed or rebalance)."""
+    seq = max_split_seq()
+    with conn() as c:
+        c.execute("DELETE FROM index_periods WHERE start=?", (start,))
+        c.execute("DELETE FROM index_period_cash WHERE start=?", (start,))
+        c.executemany("INSERT INTO index_periods(start,ticker,shares,basis_seq) VALUES(?,?,?,?)",
+                      [(start, t, float(n), seq) for t, n in holdings.items()])
+        c.executemany("INSERT INTO index_period_cash(start,ccy,amount) VALUES(?,?,?)",
+                      [(start, k, float(v)) for k, v in cash.items()])
+
+
+def index_periods():
+    """[{start, basis_seq, holdings, cash}], oldest first."""
+    with conn() as c:
+        out = {}
+        for r in c.execute("SELECT start, ticker, shares, basis_seq FROM index_periods "
+                           "ORDER BY start"):
+            p = out.setdefault(r["start"], {"start": r["start"], "basis_seq": r["basis_seq"],
+                                            "holdings": {}, "cash": {}})
+            p["holdings"][r["ticker"]] = r["shares"]
+        for r in c.execute("SELECT start, ccy, amount FROM index_period_cash"):
+            if r["start"] in out:
+                out[r["start"]]["cash"][r["ccy"]] = r["amount"]
+        return [out[k] for k in sorted(out)]
+
+
+def _backfill_index_periods():
+    """
+    Databases from before 1.16 have no period history. Until the first
+    rebalance, the holdings in force are the ones stored now, so record them as
+    the current period. Earlier periods, had any rebalance already happened, are
+    not recoverable; the regional lines then start at the last rebalance.
+    """
+    with conn() as c:
+        if c.execute("SELECT 1 FROM index_periods LIMIT 1").fetchone():
+            return
+        held = {r["ticker"]: r["shares"] for r in c.execute(
+            "SELECT ticker, shares FROM index_holdings")}
+        if not held:
+            return
+        start = c.execute("SELECT MAX(date) FROM nav_history WHERE rebalanced=1").fetchone()[0]
+        if not start:
+            row = c.execute("SELECT value FROM meta WHERE key='inception_date'").fetchone()
+            start = row["value"] if row else None
+        if not start:
+            return
+        cash = {r["ccy"]: r["amount"] for r in c.execute("SELECT ccy, amount FROM index_cash")}
+    record_index_period(start, held, cash)
+
+
+def all_closes():
+    """{ticker: [(date, close)]}, each in date order."""
+    out = {}
+    with conn() as c:
+        for r in c.execute("SELECT ticker, date, close FROM prices ORDER BY ticker, date"):
+            out.setdefault(r["ticker"], []).append((r["date"], r["close"]))
+    return out
+
+
+def all_fx():
+    """{ccy: [(date, rate)]}, each in date order."""
+    out = {}
+    with conn() as c:
+        for r in c.execute("SELECT ccy, date, usd_per_unit FROM fx ORDER BY ccy, date"):
+            out.setdefault(r["ccy"], []).append((r["date"], r["usd_per_unit"]))
+    return out
+
+
 def rebalance_dates():
     with conn() as c:
         return [r[0] for r in c.execute(
@@ -1056,5 +1146,7 @@ def reset_index():
         c.execute("DELETE FROM nav_history")
         c.execute("DELETE FROM index_holdings")
         c.execute("DELETE FROM index_cash")
+        c.execute("DELETE FROM index_periods")
+        c.execute("DELETE FROM index_period_cash")
         c.execute("DELETE FROM meta WHERE key IN "
                   "('inception_date','last_rebalance_year','index_base_ccy')")

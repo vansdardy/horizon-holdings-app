@@ -205,6 +205,16 @@ a holiday never costs a day its value. The note under the chart counts only clos
 on their way. Whether a missing close is a holiday is read from the data itself: if no company on
 that exchange traded while other exchanges did, the exchange was shut.
 
+### The NAV by region
+
+Under the timeframe buttons, a region toggle shows the fund's NAV split into **North America**
+(US, Canada), **Europe** (EU, UK, Switzerland) and **Asia** (Japan), or all of them against the
+fund. Companies are grouped by where they are based, not where they trade, so ARM counts as UK
+and CRH as Ireland although both trade in New York. Each region's line is its own part of the
+fund — its companies' holdings plus what their dividends bought — started, like the fund, at
+50.00 on the first day. The annual rebalance moves money between regions; that changes their
+weights, not their lines.
+
 ### Exchange rates are finalised every Friday
 
 The daily fetch runs at 18:00, when the currency market is still trading on every weekday except
@@ -590,6 +600,7 @@ Interactive documentation at <http://127.0.0.1:8000/docs> while the backend is r
 | `GET /api/check_symbols` | Probe all 78 tickers and 6 currency pairs — run this first |
 | `POST /api/refresh` | Fetch now. `?window=N` to reach further back |
 | `GET /api/nav` | Value history and statistics |
+| `GET /api/nav/regions` | The NAV split into North America, Europe and Asia |
 | `GET /api/universe` | The 78 companies and their target weights |
 | `GET /api/positions` | Your positions with prices, drift and gap-to-target |
 | `POST /api/positions` | Save positions |

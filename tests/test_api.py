@@ -861,3 +861,15 @@ def test_a_past_years_book_is_still_shown_after_the_rebalance(client):
     assert "JNJ" not in rows, "carried across the rebalance, so not part of what it absorbed"
     assert book["equity_base"] > 0
 
+
+def test_the_regions_endpoint(client):
+    import index_engine as ie
+    fx = {c: 1.0 for c in u.CURRENCIES if c != u.NUMERAIRE}
+    _bars("2026-06-01", list(u.UNIVERSE))
+    db_module.upsert_fx([{"ccy": c, "rate": 1.0, "date": "2026-06-01"} for c in fx])
+    ie.update("2026-06-01", {t: 10.0 for t in u.UNIVERSE}, fx)
+    d = client.get("/api/nav/regions").json()
+    assert d["dates"] == ["2026-06-01"]
+    assert set(d["regions"]) == {"na", "eu", "asia"}
+    assert d["regions"]["asia"]["members"] == 8
+

@@ -134,6 +134,7 @@ def update(date, prices, fx):
         db.set_meta("index_base_ccy", u.BASE_CCY)
         # Nothing was held before the seed; see shares_held_on.
         db.set_meta("rebalance_snapshot", json.dumps({"date": date, "main": {}}))
+        db.record_index_period(date, holdings, cash)
         rebalanced = True
     else:
         last_year = db.get_meta("last_rebalance_year", date[:4])
@@ -164,6 +165,7 @@ def update(date, prices, fx):
             holdings, cash = _allocate(
                 equity + cash_usd + div_equity + div_cash_usd, prices, fx)
             db.save_index_state(holdings, cash)
+            db.record_index_period(date, holdings, cash)
             db.clear_dividend_state(date)
             if div_equity or div_cash_usd:
                 print(f"[dividends] {date}: rebalance absorbed "
@@ -577,6 +579,123 @@ def dividend_book_value(prices, fx, asof, rebalance_on=None):
             continue
         held_cash += to_usd(amount, meta["ccy"], fx)
     return equity, held_cash
+
+
+def _ffill(series_by_key, dates):
+    """For each date, {key: latest value on or before it}, walking each series once."""
+    pos = {k: 0 for k in series_by_key}
+    last, out = {}, []
+    for d in dates:
+        for k, s in series_by_key.items():
+            i = pos[k]
+            while i < len(s) and s[i][0] <= d:
+                last[k] = s[i][1]
+                i += 1
+            pos[k] = i
+        out.append(dict(last))
+    return out
+
+
+def region_series():
+    """
+    The fund split into North America, Europe and Asia, each as its own sleeve:
+    its share of the main holdings, the residual cash in its currencies, and its
+    companies' part of the dividend book. Returned per NAV date as a value in the
+    reporting currency and as a level that starts where the fund does (50.00 at
+    inception), so the four lines are directly comparable.
+
+    A level is chain-linked: each day moves it by that day's change in the
+    sleeve's value with its holdings held constant. On a rebalance day the change
+    is measured on the holdings going INTO the rebalance — the money the
+    rebalance then moves between regions is a change in weight, not a return,
+    and must not put a step in any line. The dividend book follows the same rule:
+    before a rebalance, the old period's book; after it, only payments carried
+    across.
+
+    Valued from the archive, like a restatement. The three sleeves add up to the
+    published NAV wherever that point was computed from the archive as it now
+    stands; `max_gap` reports the largest difference, as a check.
+    """
+    hist = db.nav_history()
+    periods = db.index_periods()
+    empty = {"base_ccy": u.BASE_CCY, "dates": [], "regions": {}, "max_gap": None}
+    if not hist or not periods:
+        return empty
+    dates = [h["date"] for h in hist if h["date"] >= periods[0]["start"]]
+    if not dates:
+        return empty
+    nps0 = next(h["nav_per_share"] for h in hist if h["date"] == dates[0])
+    nav_usd = {h["date"]: h["nav_usd"] for h in hist}
+
+    splits = db.splits()
+
+    def in_current_basis(p):
+        held = {}
+        for t, n in p["holdings"].items():
+            m = 1.0
+            for s in splits:
+                if (s["ticker"] == t and s["seq"] > (p["basis_seq"] or 0) and
+                        (not s["effective_date"] or p["start"] < s["effective_date"])):
+                    m *= s["ratio"]
+            held[t] = n * m
+        return held
+
+    held = {p["start"]: in_current_basis(p) for p in periods}
+    by_start = {p["start"]: p for p in periods}
+    starts = [p["start"] for p in periods]
+    closes = _ffill(db.all_closes(), dates)
+    rates = _ffill(db.all_fx(), dates)
+
+    def value(i, start, book_floor):
+        """{region: USD} at date i for the period beginning `start`."""
+        d, px, fx = dates[i], closes[i], rates[i]
+        out = dict.fromkeys(u.REGIONS, 0.0)
+        for t, n in held[start].items():
+            if n:
+                out[u.region(t)] += to_usd(px[t] * n, u.UNIVERSE[t]["ccy"], fx)
+        for ccy, a in by_start[start]["cash"].items():
+            if a:
+                out[u.region_of_ccy(ccy)] += to_usd(a, ccy, fx)
+        shares, cash = dividend_book_asof(d, book_floor)
+        for t in set(shares) | set(cash):
+            ccy = u.UNIVERSE[t]["ccy"]
+            out[u.region(t)] += to_usd(px[t] * shares.get(t, 0) + cash.get(t, 0.0), ccy, fx)
+        return out
+
+    def period_at(d):
+        return max(s for s in starts if s <= d)
+
+    # Chained in the reporting currency, like the fund's own NAV per unit. A
+    # first draft chained in USD, which with the franc down 6% on the dollar put
+    # every region below its start while the fund itself was up 3.7%.
+    def in_base(usd_by_region, i):
+        return {r: to_base(v, rates[i]) for r, v in usd_by_region.items()}
+
+    level = {r: [nps0] for r in u.REGIONS}
+    base = {r: [] for r in u.REGIONS}
+    gap = 0.0
+    prev = None
+    for i, d in enumerate(dates):
+        cur = period_at(d)
+        now_usd = value(i, cur, d if d == cur else None)
+        now = in_base(now_usd, i)
+        if prev is not None:
+            if d == cur:          # a rebalance: measure on the holdings going in
+                before = in_base(value(i, period_at(dates[i - 1]), period_at(dates[i - 1])), i)
+            else:
+                before = now
+            for r in u.REGIONS:
+                level[r].append(level[r][-1] * (before[r] / prev[r] if prev[r] else 1.0))
+        for r in u.REGIONS:
+            base[r].append(now[r])
+        if nav_usd.get(d):
+            gap = max(gap, abs(sum(now_usd.values()) / nav_usd[d] - 1))
+        prev = now
+
+    members = {r: sum(1 for t in u.UNIVERSE if u.region(t) == r) for r in u.REGIONS}
+    return {"base_ccy": u.BASE_CCY, "dates": dates, "max_gap": gap,
+            "regions": {r: {"level": level[r], "value_base": base[r], "members": members[r]}
+                        for r in u.REGIONS}}
 
 
 def stats():

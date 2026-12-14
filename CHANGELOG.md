@@ -9,6 +9,28 @@ They are unsigned — see the README for what Windows will show you.
 
 ---
 
+## v1.16.0
+
+**Added**
+
+- **The NAV by region.** A toggle under the NAV chart's timeframe buttons
+  shows the fund's NAV split into North America (US, Canada), Europe (EU, UK,
+  Switzerland) and Asia (Japan), one at a time or all against the fund. The
+  whole fund stays the default view. Companies are grouped by where they are
+  based, not where they trade: ARM counts as UK and CRH as Ireland, though both
+  trade in New York. Each region's line is its own part of the fund — its
+  companies' holdings, the cash left in its currencies, and what its dividends
+  bought — started like the fund at 50.00, in the reporting currency. Lines are
+  chain-linked through rebalances, so money the annual rebalance moves between
+  regions shows as a change in weight, not a jump in a line. The three regions
+  add up to the published NAV.
+- **Each year's allocation is kept.** The app only remembered the current
+  holdings; the holdings of every seed and rebalance are now recorded too, so
+  past periods can still be valued once a rebalance has replaced them. An
+  existing database records its current holdings as the first period on start.
+
+---
+
 ## v1.15.5
 
 **Changed**

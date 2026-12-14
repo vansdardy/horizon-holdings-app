@@ -383,3 +383,18 @@ def test_an_accrual_is_never_recorded_twice(db):
     db.add_dividend_pending("2026-09-15", "KO", 1000.0, "2026-10-01")
     db.add_dividend_pending("2026-09-15", "KO", 1000.0, "2026-10-01")
     assert db.pending_dividend_cash() == {"KO": 1000.0}
+
+
+def test_an_older_database_gets_its_current_period_recorded(db):
+    db.save_index_state({"KO": 100, "AAPL": 50}, {"USD": 12.5})
+    db.set_meta("inception_date", "2026-08-13")
+    with db.conn() as c:
+        c.execute("DELETE FROM index_periods")
+        c.execute("DELETE FROM index_period_cash")
+    db.init()
+    [p] = db.index_periods()
+    assert p["start"] == "2026-08-13"
+    assert p["holdings"] == {"KO": 100, "AAPL": 50} and p["cash"] == {"USD": 12.5}
+    db.init()
+    assert len(db.index_periods()) == 1, "idempotent"
+
