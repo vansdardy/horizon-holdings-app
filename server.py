@@ -1331,20 +1331,38 @@ def api_index_holdings():
     }
 
 
+# Currencies the NAV chart can be shown in, besides the fund's own. A display
+# lens only: the fund's denomination and everything stored stay as they are.
+DISPLAY_CCYS = ("USD", "EUR", "GBP", "JPY", "CAD")
+
+
+def _display_ccys():
+    return [u.BASE_CCY] + [c for c in DISPLAY_CCYS if c != u.BASE_CCY]
+
+
 @app.get("/api/nav")
 def api_nav():
     pd = db.price_dates()
+    hist = _classify_carried(db.nav_history())
+    # Each day's rate for every display currency, aligned with `history`, so
+    # the page converts nav_usd itself. Archive rates, i.e. final after Friday.
+    rates = index_engine._ffill(db.all_fx(), [h["date"] for h in hist])
+    ccys = _display_ccys()
     return {
-        "history": _classify_carried(db.nav_history()),
+        "history": hist,
+        "display": {"ccys": ccys,
+                    "fx": {c: [r.get(c) for r in rates] for c in ccys if c != u.NUMERAIRE}},
         "stats": index_engine.stats(),
         "archive_range": {"first": pd[0], "last": pd[-1]} if pd else None,
     }
 
 
 @app.get("/api/nav/regions")
-def api_nav_regions():
+def api_nav_regions(ccy: str = None):
     """The NAV split into North America, Europe and Asia; see index_engine.region_series."""
-    return index_engine.region_series()
+    if ccy is not None and ccy not in _display_ccys():
+        raise HTTPException(400, f"ccy must be one of {', '.join(_display_ccys())}")
+    return index_engine.region_series(ccy)
 
 
 @app.get("/api/prices")

@@ -437,6 +437,10 @@ window.addEventListener('DOMContentLoaded', function(){
   .rg-btn:hover{ border-color:#5B6B80; color:#F5F1E6;}
   .rg-btn.active{ background:var(--gold); border-color:var(--gold); color:#0B0F14; font-weight:700;}
   .rg-lbl{ font-family:var(--mono); font-size:11.5px; color:var(--text-dim); margin-right:4px;}
+  .cc-btn{ background:var(--bg-raised); border:1px solid #3A4657; color:#C3CCD9;
+    font-family:var(--mono); font-size:11.5px; padding:5px 11px; border-radius:2px; cursor:pointer;}
+  .cc-btn:hover{ border-color:#5B6B80; color:#F5F1E6;}
+  .cc-btn.active{ background:var(--gold); border-color:var(--gold); color:#0B0F14; font-weight:700;}
   .tf-date{ background:#1C2531; border:1px solid #3A4657; color:#F5F1E6;
     font-family:var(--mono); font-size:12px; padding:5px 8px; border-radius:2px;}
   .tf-date:focus{ outline:2px solid var(--gold);}
@@ -613,6 +617,10 @@ python server.py            # → http://127.0.0.1:8000</pre>
         <button class="run-btn ghost" id="simClear" style="padding:5px 12px;display:none;" data-i18n="sim.clear">Back to actual</button>
         <span class="tf-note" id="tfNote"></span>
       </div>
+      <div class="tf-bar" id="ccyBar" style="display:none;">
+        <span class="rg-lbl" data-i18n="cc.label">Show in</span>
+        <span id="ccyBtns" style="display:flex;gap:6px;"></span>
+      </div>
       <div class="tf-bar" id="regionBar" style="display:none;">
         <span class="rg-lbl" data-i18n="rg.label">Region</span>
         <button class="rg-btn active" data-region="fund" data-i18n="rg.fund">Whole fund</button>
@@ -629,6 +637,7 @@ python server.py            # → http://127.0.0.1:8000</pre>
              corrects itself on a later fetch. Hidden when nothing is pending. -->
         <div id="navPartial" class="status-msg" style="display:none;"></div>
         <div id="navRegionNote" class="legend-note" style="display:none;"></div>
+        <div id="navCcyNote" class="legend-note" style="display:none;"></div>
       </div>
 
       <!-- The ledger the chart above is computed from. Kept inside the NAV
@@ -1272,6 +1281,10 @@ let CASHROWS = [], CASH_PENDING = {}, USE_CASH_GAP = false;
 let NAVFULL = [], NAVSTATS = null, TF = 'ALL', SIM = null, ARCHIVE_RANGE = null;
 // The NAV split by where companies are based; see /api/nav/regions.
 let REGIONS_DATA = null, REGION = 'fund';
+// The currency the NAV chart is shown in, and the per-day rates for it from
+// /api/nav. A display lens: the fund stays denominated in its own currency.
+let NAVDISP = null, DISP_CCY = null;
+const REGIONS_BY_CCY = {};
 const REGION_COLOR = {fund: '#C9A24B', na: '#4FA89B', eu: '#7FA7D9', asia: '#D98C7F'};
 let LATEST_SESSION = null;   // newest session in the archive; see staleTag()
 let BASE_FROM_SERVER = false;
@@ -1355,8 +1368,14 @@ async function loadNav(){
     const d = await api('/api/nav');
     if(!d.history.length){ $('navResults').style.display='none'; return; }
     NAVFULL = d.history; NAVSTATS = d.stats; ARCHIVE_RANGE = d.archive_range || null;
+    NAVDISP = d.display || null;
+    let saved = null;
+    try{ saved = localStorage.getItem('hh.navCcy'); }catch(e){}
+    DISP_CCY = NAVDISP ? (NAVDISP.ccys.includes(saved) ? saved : NAVDISP.ccys[0]) : null;
+    for(const k in REGIONS_BY_CCY) delete REGIONS_BY_CCY[k];     // new data, stale cache
     // Optional: a failure here must never cost the page its main NAV chart.
-    try{ REGIONS_DATA = await api('/api/nav/regions'); }catch(e){ REGIONS_DATA = null; }
+    REGIONS_DATA = await loadRegionsFor(DISP_CCY);
+    renderCcyBar();
     if(ARCHIVE_RANGE){
       const sd = $('simDate');
       sd.min = ARCHIVE_RANGE.first; sd.max = ARCHIVE_RANGE.last;
@@ -1370,6 +1389,15 @@ function renderNav(){
   try{
     $('navResults').style.display = 'block';
     const usingSim = !!SIM;
+    const ownCcy = (NAVSTATS && NAVSTATS.base_ccy) || 'CHF';
+    // The simulation has no USD figures to convert, so it stays in the fund's own.
+    const showCcy = (usingSim || !NAVDISP || !DISP_CCY) ? ownCcy : DISP_CCY;
+    $('ccyBar').style.display = (usingSim || !NAVDISP) ? 'none' : '';
+    const ccNote = $('navCcyNote');
+    if(ccNote){
+      ccNote.style.display = showCcy === ownCcy ? 'none' : '';
+      if(showCcy !== ownCcy) ccNote.textContent = t('cc.note', {c: showCcy, b: ownCcy});
+    }
     const haveRegions = !usingSim && REGIONS_DATA && REGIONS_DATA.dates && REGIONS_DATA.dates.length;
     $('regionBar').style.display = haveRegions ? '' : 'none';
     const rg = haveRegions ? REGION : 'fund';
@@ -1389,7 +1417,7 @@ function renderNav(){
       navChart = new Chart($('navChart'), cfg);
       return;
     }
-    const full = usingSim ? SIM.history : rg === 'fund' ? NAVFULL : regionHist(rg);
+    const full = usingSim ? SIM.history : rg === 'fund' ? fundView(NAVFULL) : regionHist(rg);
     const hist = sliceTF(full);
     const baseStats = usingSim ? SIM.stats : NAVSTATS;
     // Window stats are computed over the visible slice, so 1M really means the
@@ -1421,7 +1449,7 @@ function renderNav(){
       $('simBanner').textContent = t('nav.simBanner', {date: SIM.stats.inception});
     }
     $('simClear').style.display = usingSim ? 'inline-block' : 'none';
-    const IB = st.base_ccy || 'CHF';            // the index's own denomination
+    const IB = showCcy;                         // the currency on screen
     const isym = (CCY_SYMBOL[IB] || IB + ' ');
     const navTotal = st.nav_base != null ? st.nav_base : st.nav_usd;
     const winLbl = TF === 'ALL' ? t('nav.allRange') : TF;
@@ -1429,12 +1457,13 @@ function renderNav(){
     const kpis = [
       [rname ? t('rg.levelLbl', {r: rname}) : t('nav.perShare'), isym + st.nav_per_share.toFixed(2),
        rname ? t('rg.startedWith', {d: full[0] ? full[0].date : ''})
-             : t('nav.startedAt', {v: isym + '50.00'})],
+             : t('nav.startedAt', {v: isym + (showCcy === ownCcy ? '50.00'
+                                               : (full[0] ? full[0].nav_per_share : 0).toFixed(2))})],
       [t('nav.windowReturn', {win: winLbl}), fmtPct(st.total_return, 2), `${st.inception} → ${st.as_of}`],
       rname
-        ? [t('rg.value', {r: rname}), isym + (lastPt.nav_base/1e9).toFixed(3) + 'B',
+        ? [t('rg.value', {r: rname}), isym + bigAmount(lastPt.nav_base),
            t('rg.share', {p: fmtPct(regionShare(rg), 1), n: REGIONS_DATA.regions[rg].members})]
-        : [t('nav.totalNav'), navTotal != null ? isym + (navTotal/1e9).toFixed(3) + 'B' : '—', t('nav.units')],
+        : [t('nav.totalNav'), navTotal != null ? isym + bigAmount(navTotal) : '—', t('nav.units')],
       [t('nav.vol', {win: winLbl}), st.vol_ann != null ? fmtPct(st.vol_ann, 2) : '—', t('nav.volSub')],
       [t('nav.maxdd'), st.max_drawdown != null ? fmtPct(st.max_drawdown, 2) : '—', t('nav.maxddSub')],
       [t('nav.days'), st.points, usingSim ? t('nav.simulated') : t('nav.daysOf', {n: full.length})],
@@ -1500,14 +1529,50 @@ function renderNav(){
 // One region as a NAV-like series: level in place of NAV per unit.
 function regionHist(r){
   const R = REGIONS_DATA.regions[r];
-  return REGIONS_DATA.dates.map((d, i) => ({date: d, nav_per_share: R.level[i], nav_base: R.value_base[i]}));
+  return REGIONS_DATA.dates.map((d, i) => ({date: d, nav_per_share: R.level[i], nav_base: R.value[i]}));
+}
+
+// The fund's history in the display currency: nav_usd at each day's rate. The
+// fund's own currency is returned as stored, so it matches the published NAV
+// to the last digit rather than to a re-conversion.
+function fundView(rows){
+  const own = (NAVSTATS && NAVSTATS.base_ccy) || 'CHF';
+  if(!NAVDISP || !DISP_CCY || DISP_CCY === own) return rows;
+  const fx = NAVDISP.fx[DISP_CCY] || [];
+  return rows.map((h, i) => {
+    const rate = DISP_CCY === 'USD' ? 1 : fx[i];
+    if(!rate || h.nav_usd == null || !h.nav_base) return null;
+    const total = h.nav_usd / rate;
+    return Object.assign({}, h, {nav_per_share: total * (h.nav_per_share / h.nav_base), nav_base: total});
+  }).filter(Boolean);
+}
+
+async function loadRegionsFor(c){
+  if(!c) return null;
+  if(!(c in REGIONS_BY_CCY)){
+    try{ REGIONS_BY_CCY[c] = await api('/api/nav/regions?ccy=' + encodeURIComponent(c)); }
+    catch(e){ REGIONS_BY_CCY[c] = null; }
+  }
+  return REGIONS_BY_CCY[c];
+}
+
+function renderCcyBar(){
+  const box = $('ccyBtns');
+  if(!box || !NAVDISP) return;
+  box.innerHTML = NAVDISP.ccys.map(c =>
+    `<button class="cc-btn${c === DISP_CCY ? ' active' : ''}" data-ccy="${c}">${c}</button>`).join('');
+}
+
+// A fund-sized amount: billions, or trillions for yen.
+function bigAmount(v){
+  return v >= 1e12 ? (v / 1e12).toFixed(3) + 'T' : (v / 1e9).toFixed(3) + 'B';
 }
 
 // The region's share of the fund on the latest date.
 function regionShare(r){
   const last = REGIONS_DATA.dates.length - 1;
-  const tot = ['na', 'eu', 'asia'].reduce((a, k) => a + REGIONS_DATA.regions[k].value_base[last], 0);
-  return tot ? REGIONS_DATA.regions[r].value_base[last] / tot : 0;
+  const tot = ['na', 'eu', 'asia'].reduce((a, k) => a + REGIONS_DATA.regions[k].value[last], 0);
+  return tot ? REGIONS_DATA.regions[r].value[last] / tot : 0;
 }
 
 // Window return, annualised volatility and max drawdown of a level series.
@@ -1527,9 +1592,9 @@ function seriesStats(levels){
 // the chart config. renderNav builds the chart, so the language switch, which
 // re-runs renderNav, relabels it too.
 function navCompareConfig(){
-  const IB = (NAVSTATS && NAVSTATS.base_ccy) || REGIONS_DATA.base_ccy || 'CHF';
+  const IB = DISP_CCY || (NAVSTATS && NAVSTATS.base_ccy) || 'CHF';
   const isym = (CCY_SYMBOL[IB] || IB + ' ');
-  const fund = sliceTF(NAVFULL);
+  const fund = sliceTF(fundView(NAVFULL));
   const labels = fund.map(h => h.date);
   const series = [{key: 'fund', name: t('rg.fund'), data: fund.map(h => h.nav_per_share)}];
   for(const r of ['na', 'eu', 'asia']){
@@ -1899,6 +1964,23 @@ $('simRun').addEventListener('click', async () => {
 });
 
 $('simClear').addEventListener('click', () => { SIM = null; renderNav(); });
+
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest && ev.target.closest('#ccyBar .cc-btn');
+  if(!b) return;
+  const c = b.dataset.ccy;
+  DISP_CCY = c;
+  try{ localStorage.setItem('hh.navCcy', c); }catch(e){}
+  renderCcyBar();
+  // The whole-fund view needs no regional figures, so it switches at once;
+  // the regions take a second or two to compute the first time.
+  if(REGION === 'fund' && NAVFULL.length) renderNav();
+  const data = await loadRegionsFor(c);
+  // A later click has taken over: never pair its chart with this currency's regions.
+  if(DISP_CCY !== c) return;
+  REGIONS_DATA = data;
+  if(NAVFULL.length) renderNav();
+});
 
 document.querySelectorAll('.rg-btn').forEach(b => {
   b.addEventListener('click', () => {

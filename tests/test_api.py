@@ -873,3 +873,18 @@ def test_the_regions_endpoint(client):
     assert set(d["regions"]) == {"na", "eu", "asia"}
     assert d["regions"]["asia"]["members"] == 8
 
+
+def test_the_nav_carries_display_currencies(client):
+    import index_engine as ie
+    fx = {c: 1.0 for c in u.CURRENCIES if c != u.NUMERAIRE}
+    _bars("2026-06-01", list(u.UNIVERSE))
+    db_module.upsert_fx([{"ccy": c, "rate": 1.0, "date": "2026-06-01"} for c in fx])
+    ie.update("2026-06-01", {t: 10.0 for t in u.UNIVERSE}, fx)
+    d = client.get("/api/nav").json()
+    assert d["display"]["ccys"] == [u.BASE_CCY] + [c for c in ("USD", "EUR", "GBP", "JPY", "CAD")
+                                                   if c != u.BASE_CCY]
+    assert "DKK" not in d["display"]["ccys"]
+    assert len(d["display"]["fx"]["EUR"]) == len(d["history"])
+    assert client.get("/api/nav/regions?ccy=JPY").json()["ccy"] == "JPY"
+    assert client.get("/api/nav/regions?ccy=DKK").status_code == 400
+

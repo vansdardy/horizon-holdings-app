@@ -9,6 +9,20 @@ They are unsigned — see the README for what Windows will show you.
 
 ---
 
+## v1.17.0
+
+**Added**
+
+- **Show the NAV in another currency.** A "Show in" switch above the region
+  toggle shows the NAV chart in CHF (the fund's own), USD, EUR, GBP, JPY or
+  CAD, converted at each day's exchange rate. It applies to the whole fund,
+  each region and the comparison view, KPIs included. It is a display lens
+  only: the fund stays denominated in its own currency, nothing stored changes,
+  and the fund's own currency is shown from the stored figures, untouched. The
+  choice is remembered. Not available during a hypothetical-start simulation.
+
+---
+
 ## v1.16.0
 
 **Added**

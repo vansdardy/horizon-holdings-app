@@ -215,6 +215,14 @@ fund — its companies' holdings plus what their dividends bought — started, l
 50.00 on the first day. The annual rebalance moves money between regions; that changes their
 weights, not their lines.
 
+### Showing the NAV in another currency
+
+A "Show in" switch above the region toggle shows the NAV chart — the whole fund, a region, or the
+comparison — in CHF (the fund's own), USD, EUR, GBP, JPY or CAD, converted at each day's
+exchange rate. It is a lens only: the fund stays denominated in its own currency and nothing
+stored changes. The same holdings can be up in one currency and down in another; the difference
+is the currencies moving against each other. The choice is remembered.
+
 ### Exchange rates are finalised every Friday
 
 The daily fetch runs at 18:00, when the currency market is still trading on every weekday except
@@ -600,7 +608,7 @@ Interactive documentation at <http://127.0.0.1:8000/docs> while the backend is r
 | `GET /api/check_symbols` | Probe all 78 tickers and 6 currency pairs — run this first |
 | `POST /api/refresh` | Fetch now. `?window=N` to reach further back |
 | `GET /api/nav` | Value history and statistics |
-| `GET /api/nav/regions` | The NAV split into North America, Europe and Asia |
+| `GET /api/nav/regions` | The NAV split into North America, Europe and Asia; `?ccy=USD` etc. to show it in another currency |
 | `GET /api/universe` | The 78 companies and their target weights |
 | `GET /api/positions` | Your positions with prices, drift and gap-to-target |
 | `POST /api/positions` | Save positions |

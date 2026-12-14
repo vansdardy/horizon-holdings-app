@@ -37,7 +37,7 @@ Install/refresh deps:
 node --test tests/js/*.test.js
 ```
 
-About 210 tests (138 Python, 70 JS), roughly a minute in total. Note the JS invocation: `node --test tests/js` (a bare
+About 210 tests (140 Python, 70 JS), roughly a minute in total. Note the JS invocation: `node --test tests/js` (a bare
 directory) fails under Git Bash with a confusing `Cannot find module` — pass the glob.
 
 Backend tests substitute `db.DB_PATH` per test, which works only because `db.conn()` reads
@@ -276,6 +276,9 @@ in-place. Preserve them:
   those periods, chain-linked in the **reporting currency** and measured on the holdings going
   *into* a rebalance, so reallocation never steps a line. Its `max_gap` against published NAV is
   ~0 except on the Aug 13 – Sep 10 points left as first published.
+- **Display currency is a lens, never a denomination.** `/api/nav` returns `display.fx` (per-day
+  rates for `DISPLAY_CCYS`); the page converts `nav_usd` itself and shows the fund's own currency
+  from the stored figures, untouched. `region_series(ccy)` chains in the requested currency.
 - **Fundamentals fetched within `SPLIT_SETTLE_DAYS` (21) after a split are refetched once the
   window passes** (`server._fundamentals_fetched_mid_split`). Yahoo adjusts price and per-share
   EPS/dividend at different times: the 2026-10-01 fetch recorded 8766.T at a P/E of 1.9. A split

@@ -811,7 +811,7 @@ def test_the_rebalance_does_not_step_any_regional_line(db, fx, prices):
     for r in u.REGIONS:
         lv = out["regions"][r]["level"]
         assert lv[i] == pytest.approx(lv[i - 1]), f"{r} stepped at the rebalance"
-    na_w = [out["regions"]["na"]["value_base"][k] / sum(out["regions"][r]["value_base"][k]
+    na_w = [out["regions"]["na"]["value"][k] / sum(out["regions"][r]["value"][k]
             for r in u.REGIONS) for k in (i - 1, i)]
     assert na_w[1] < na_w[0], "but North America's weight came back down"
     assert out["max_gap"] < 1e-9
@@ -842,7 +842,26 @@ def test_regional_lines_move_with_the_reporting_currency_like_the_fund(db, fx, p
     R = out["regions"]
     ratio = {r: R[r]["level"][1] / R[r]["level"][0] for r in u.REGIONS}
     assert ratio["na"] == pytest.approx(2.0)
-    w0 = {r: R[r]["value_base"][0] for r in u.REGIONS}
+    w0 = {r: R[r]["value"][0] for r in u.REGIONS}
     weighted = sum(w0[r] * ratio[r] for r in u.REGIONS) / sum(w0.values())
     assert weighted == pytest.approx(fund[1] / fund[0], rel=1e-9)
+
+
+def test_regions_in_a_display_currency(db, fx, prices):
+    """In USD, a fall in the franc moves nothing priced in dollars: North
+    America's line stays flat, and the regions add up to the NAV in USD."""
+    import index_engine as ie
+    _region_days(db, fx, prices, ["2026-06-01"])
+    db.upsert_prices([{"ticker": t, "close": 10.0, "date": "2026-06-02"} for t in prices])
+    weak = dict(fx, **{u.BASE_CCY: fx[u.BASE_CCY] / 2})
+    db.upsert_fx([{"ccy": c, "rate": weak[c], "date": "2026-06-02"} for c in weak])
+    ie.update("2026-06-02", prices, db.fx_asof("2026-06-02"))
+    out = ie.region_series("USD")
+    nav = db.nav_history()
+    assert out["ccy"] == "USD"
+    assert out["regions"]["na"]["level"][0] == pytest.approx(nav[0]["nav_usd"] / u.SHARES_OUTSTANDING)
+    assert out["regions"]["na"]["level"][1] == pytest.approx(out["regions"]["na"]["level"][0])
+    total = sum(out["regions"][r]["value"][1] for r in u.REGIONS)
+    assert total == pytest.approx(nav[1]["nav_usd"])
+    assert ie.region_series()["ccy"] == u.BASE_CCY, "the fund's own by default"
 

@@ -596,7 +596,7 @@ def _ffill(series_by_key, dates):
     return out
 
 
-def region_series():
+def region_series(ccy=None):
     """
     The fund split into North America, Europe and Asia, each as its own sleeve:
     its share of the main holdings, the residual cash in its currencies, and its
@@ -615,10 +615,14 @@ def region_series():
     Valued from the archive, like a restatement. The three sleeves add up to the
     published NAV wherever that point was computed from the archive as it now
     stands; `max_gap` reports the largest difference, as a check.
+
+    `ccy` is a display currency (default: the fund's own). The lines are then
+    chained in that currency and start at the fund's first value per unit in it.
     """
+    ccy = ccy or u.BASE_CCY
     hist = db.nav_history()
     periods = db.index_periods()
-    empty = {"base_ccy": u.BASE_CCY, "dates": [], "regions": {}, "max_gap": None}
+    empty = {"base_ccy": u.BASE_CCY, "ccy": ccy, "dates": [], "regions": {}, "max_gap": None}
     if not hist or not periods:
         return empty
     dates = [h["date"] for h in hist if h["date"] >= periods[0]["start"]]
@@ -669,8 +673,10 @@ def region_series():
     # first draft chained in USD, which with the franc down 6% on the dollar put
     # every region below its start while the fund itself was up 3.7%.
     def in_base(usd_by_region, i):
-        return {r: to_base(v, rates[i]) for r, v in usd_by_region.items()}
+        return {r: from_usd(v, ccy, rates[i]) for r, v in usd_by_region.items()}
 
+    if ccy != u.BASE_CCY:
+        nps0 = from_usd(nav_usd[dates[0]], ccy, rates[0]) / u.SHARES_OUTSTANDING
     level = {r: [nps0] for r in u.REGIONS}
     base = {r: [] for r in u.REGIONS}
     gap = 0.0
@@ -693,8 +699,8 @@ def region_series():
         prev = now
 
     members = {r: sum(1 for t in u.UNIVERSE if u.region(t) == r) for r in u.REGIONS}
-    return {"base_ccy": u.BASE_CCY, "dates": dates, "max_gap": gap,
-            "regions": {r: {"level": level[r], "value_base": base[r], "members": members[r]}
+    return {"base_ccy": u.BASE_CCY, "ccy": ccy, "dates": dates, "max_gap": gap,
+            "regions": {r: {"level": level[r], "value": base[r], "members": members[r]}
                         for r in u.REGIONS}}
 
 

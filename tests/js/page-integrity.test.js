@@ -420,11 +420,15 @@ test('no table renders a raw exchange name in any language', () => {
 // anything else is the rename having gone wrong again.
 // ---------------------------------------------------------------------------
 
+// Since 1.17 the chart can be shown in another currency, so the line now reads
+// the fund's own currency from NAVSTATS and puts the one on screen in IB.
 test('renderNav reads base_ccy from the stats object', () => {
   const fn = /function renderNav\(\)[\s\S]*?\n}/.exec(HTML);
   assert.ok(fn, 'renderNav() not found in static/index.html');
-  assert.match(fn[0], /const IB = st\.base_ccy/,
-    'renderNav must read st.base_ccy (the merged stats object)');
+  assert.match(fn[0], /const ownCcy = \(NAVSTATS && NAVSTATS\.base_ccy\)/,
+    'renderNav must read the fund\'s own currency from NAVSTATS.base_ccy');
+  assert.match(fn[0], /const IB = showCcy;/,
+    'the currency on screen must be the one chosen for display');
 });
 
 // ---------------------------------------------------------------------------
