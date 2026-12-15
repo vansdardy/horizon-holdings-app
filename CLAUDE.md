@@ -201,8 +201,17 @@ packaged build, which is why testing `win-unpacked/` and not just `npm start` ma
   the installer (v1.14.0). **Run the frozen backend from `build/backend/` before packaging**: if
   it is refused, re-freeze for different bytes rather than ship a binary this machine — the
   user's own — will not run. `npm start` (Electron's own signed binary plus the frozen backend)
-  remains a full test path for everything except the `app.isPackaged` branches. Do not attempt to disable Smart App Control — turning it off is
-  irreversible without reinstalling Windows, and it is the user's decision.
+  remains a full test path for everything except the `app.isPackaged` branches.
+  **Never turn Smart App Control off or on yourself — it is the user's decision.** (On older
+  Windows 11 builds turning it off was irreversible without reinstalling Windows; on this
+  machine's 26H2, build 26300, it can be switched back on — the user did exactly that on
+  2026-12-14 to install a blocked v1.17.0, `SAC_PreviousState` 0 → `VerifiedAndReputablePolicyState`
+  1.) Verdicts on new builds can also turn against this project for a while: that day it refused
+  the 1.17.0 installer, three fresh backends and three installer builds in ten minutes, while
+  binaries it had already allowed kept running. Rebuilding for fresh bytes did not help then.
+  Files installed while it was off are still checked on every launch once it is back on; the
+  1.17.0 binaries passed. electron-builder's NSIS step runs an intermediate installer during the
+  build, so a refusal can also fail `npm run dist` itself with `spawn UNKNOWN`.
 
 ### Two currencies, not one
 
